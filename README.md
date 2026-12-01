@@ -26,7 +26,12 @@ java -cp bin rf.Main data lire 18
 java -cp bin rf.Main data knn GFD 3 l2 loo --norm
 java -cp bin rf.Main data etude-k kfold:4 6 --norm
 java -cp bin rf.Main data pr 6
+java -cp bin rf.Main data kmeans ALL l2 6 --norm
+java -cp bin rf.Main data vote 1 l1 loo 6 --norm
+java -cp bin rf.Main data pr-vote 6 --norm
+java -cp bin rf.Main data comparaison-vote loo --norm
 python scripts/tracer_pr.py resultats/pr_knn_6classes.csv
+python scripts/tracer_pr.py resultats/pr_vote_18classes_norm.csv
 ```
 
 La commande `pr` calcule les courbes précision/rappel du k-NN avec k = 12 (leave one out, distance L1), affiche l'AUC par classe et écrit la courbe moyenne de chaque méthode dans `resultats/`. Le script Python (matplotlib) en fait une image.
@@ -40,10 +45,10 @@ La commande `pr` calcule les courbes précision/rappel du k-NN avec k = 12 (leav
 
 ```
 src/rf/
-  Main.java
-  donnees/   Echantillon, LecteurBase
-  outils/    Distance, Normalisation
-  classif/   Knn, (KMeans, VoteMajoritaire)
-  eval/      MatriceConfusion, Decoupage, CourbePR
+Main.java
+donnees/   Echantillon, LecteurBase
+outils/    Distance, Normalisation
+classif/   Knn, KMeans, VoteMajoritaire
+eval/      MatriceConfusion, Decoupage, CourbePR
 scripts/     tracer_pr.py
 ```
