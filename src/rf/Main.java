@@ -66,6 +66,9 @@ public class Main {
             case "pr-vote":
                 courbesPRVote(dossier, nbClasses(args, 2), aOption(args, "--norm"));
                 break;
+            case "comparaison-protocoles":
+                comparaisonProtocoles(dossier, nbClasses(args, 2), aOption(args, "--norm"));
+                break;
             case "comparaison-vote":
                 comparaisonVote(dossier, args.length > 2 ? args[2] : "loo", aOption(args, "--norm"));
                 break;
@@ -83,6 +86,7 @@ public class Main {
         System.out.println("java -cp bin rf.Main <dossier> vote <k> <l1|l2|l3|linf> <loo|holdout:0.5|kfold:4> [nbClasses] [--norm]");
         System.out.println("java -cp bin rf.Main <dossier> pr-vote [nbClasses] [--norm]");
         System.out.println("java -cp bin rf.Main <dossier> comparaison-vote [protocole] [--norm]");
+        System.out.println("java -cp bin rf.Main <dossier> comparaison-protocoles [nbClasses] [--norm]");
     }
 
     static int nbClasses(String[] args, int i) {
@@ -115,10 +119,17 @@ public class Main {
     public static MatriceConfusion evaluerKnn(String dossier, String methode, int k, Distance d,
                                               String protocole, int nbClasses, boolean norm,
                                               CourbePR pr) throws Exception {
+        return evaluerKnn(dossier, methode, k, d, protocole, nbClasses, norm, pr, GRAINE);
+    }
+
+    // graine = tirage du decoupage, utile pour repeter un holdout ou un kfold plusieurs fois
+    public static MatriceConfusion evaluerKnn(String dossier, String methode, int k, Distance d,
+                                              String protocole, int nbClasses, boolean norm,
+                                              CourbePR pr, long graine) throws Exception {
         List<Echantillon> base = LecteurBase.charger(dossier, methode, nbClasses);
         MatriceConfusion mc = new MatriceConfusion(nbClasses);
 
-        for (Decoupage.Pli pli : Decoupage.depuis(protocole, base, GRAINE)) {
+        for (Decoupage.Pli pli : Decoupage.depuis(protocole, base, graine)) {
             List<Echantillon> app = pli.app;
             List<Echantillon> test = pli.test;
             if (norm) {
@@ -204,6 +215,12 @@ public class Main {
     public static MatriceConfusion evaluerVote(String dossier, int k, Distance d,
                                                String protocole, int nbClasses, boolean norm,
                                                CourbePR pr) throws Exception {
+        return evaluerVote(dossier, k, d, protocole, nbClasses, norm, pr, GRAINE);
+    }
+
+    public static MatriceConfusion evaluerVote(String dossier, int k, Distance d,
+                                               String protocole, int nbClasses, boolean norm,
+                                               CourbePR pr, long graine) throws Exception {
         // Chargement aligne des 5 bases (LecteurBase trie deja par classe puis numero)
         Map<String, List<Echantillon>> bases = new LinkedHashMap<>();
         for (String m : LecteurBase.METHODES) {
@@ -212,7 +229,7 @@ public class Main {
 
         // On genere les plis sur une base de reference pour garantir exactement les memes index train/test
         List<Echantillon> ref = bases.get(LecteurBase.METHODES[0]);
-        List<Decoupage.Pli> plisRef = Decoupage.depuis(protocole, ref, GRAINE);
+        List<Decoupage.Pli> plisRef = Decoupage.depuis(protocole, ref, graine);
 
         MatriceConfusion mc = new MatriceConfusion(nbClasses);
 
@@ -319,5 +336,61 @@ public class Main {
                 System.out.println(ligne);
             }
         }
+    }
+
+    // etape 4.a : comportement des methodes selon le protocole de test
+    // knn k=1 l1 pour chaque methode + vote k=1 l1
+    // holdout et kfold dependent du tirage, donc on les repete NB_TIRAGES fois et on donne moyenne et ecart type
+    // loo est deterministe, un seul passage suffit
+    static final int NB_TIRAGES = 10;
+
+    static void comparaisonProtocoles(String dossier, int nbClasses, boolean norm) throws Exception {
+        String[] protocoles = {"loo", "kfold:6", "kfold:4", "kfold:2", "holdout:0.75", "holdout:0.5", "holdout:0.25"};
+        List<String> noms = new ArrayList<>();
+        for (String m : LecteurBase.METHODES) noms.add(m);
+        noms.add("VOTE");
+
+        System.out.printf("knn et vote k=1, l1, %d classes%s, %d tirages pour holdout et kfold%n",
+                nbClasses, norm ? ", normalise" : "", NB_TIRAGES);
+        StringBuilder entete = new StringBuilder(String.format("%-13s", "protocole"));
+        for (String n : noms) entete.append(String.format("%-14s", n));
+        System.out.println(entete);
+
+        String fichier = "resultats/protocoles_" + nbClasses + "classes" + (norm ? "_norm" : "") + ".csv";
+        java.nio.file.Files.createDirectories(java.nio.file.Paths.get("resultats"));
+        try (java.io.PrintWriter w = new java.io.PrintWriter(fichier)) {
+            StringBuilder ent = new StringBuilder("protocole");
+            for (String n : noms) ent.append(";").append(n).append("_moy;").append(n).append("_ecart");
+            w.println(ent);
+
+            for (String p : protocoles) {
+                int tirages = p.equals("loo") ? 1 : NB_TIRAGES;
+                StringBuilder ligne = new StringBuilder(String.format("%-13s", p));
+                StringBuilder csv = new StringBuilder(p);
+                for (String n : noms) {
+                    double[] taux = new double[tirages];
+                    for (int t = 0; t < tirages; t++) {
+                        long g = GRAINE + t;
+                        MatriceConfusion mc = n.equals("VOTE")
+                                ? evaluerVote(dossier, 1, Distance.MANHATTAN, p, nbClasses, norm, null, g)
+                                : evaluerKnn(dossier, n, 1, Distance.MANHATTAN, p, nbClasses, norm, null, g);
+                        taux[t] = 100 * mc.tauxReconnaissance();
+                    }
+                    double moy = 0;
+                    for (double x : taux) moy += x;
+                    moy /= tirages;
+                    double ecart = 0;
+                    for (double x : taux) ecart += (x - moy) * (x - moy);
+                    ecart = Math.sqrt(ecart / tirages);
+
+                    ligne.append(tirages == 1 ? String.format("%-14s", String.format("%.1f", moy))
+                            : String.format("%-14s", String.format("%.1f +- %.1f", moy, ecart)));
+                    csv.append(String.format(java.util.Locale.US, ";%.2f;%.2f", moy, ecart));
+                }
+                System.out.println(ligne);
+                w.println(csv);
+            }
+        }
+        System.out.println("resultats ecrits dans " + fichier);
     }
 }
